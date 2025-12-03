@@ -74,17 +74,34 @@ export class ParallelTreeBuilder {
   }
 }
 
-export function printAsciiTree(node, prefix = "", isLeft = false) {
+export function printAsciiTree(node, prefix = "", isLeft = null) {
   if (!node) return;
 
   if (node.right) {
-    printAsciiTree(node.right, prefix + "    ", false);
+    printAsciiTree(
+      node.right,
+      prefix + (isLeft === true ? "│   " : "    "),
+      false
+    );
   }
 
-  console.log(prefix + (isLeft ? "-> " : "-> ") + node.value);
+  let connector = "";
+  if (isLeft === null) {
+    connector = "";
+  } else if (isLeft) {
+    connector = "└── "; // Ліва гілка
+  } else {
+    connector = "┌── "; // Права гілка
+  }
+
+  console.log(prefix + connector + node.value);
 
   if (node.left) {
-    printAsciiTree(node.left, prefix + "    ", true);
+    printAsciiTree(
+      node.left,
+      prefix + (isLeft === false ? "│   " : "    "),
+      true
+    );
   }
 }
 

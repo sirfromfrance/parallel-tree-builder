@@ -3,15 +3,13 @@ export class ExpressionOptimizer {
     this.tokens = tokens;
     this.optimizations = [];
   }
+
   static normalizeSubtractions(tokens) {
     const result = [];
-
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
-
       if (t.type === "operator" && t.value === "-") {
         result.push({ type: "operator", value: "+" });
-
         const next = tokens[i + 1];
         result.push({
           type: next.type,
@@ -20,7 +18,6 @@ export class ExpressionOptimizer {
               ? "-" + next.value
               : next.value,
         });
-
         i++;
       } else {
         result.push(t);
@@ -37,9 +34,10 @@ export class ExpressionOptimizer {
     while (changed && iterations < maxIterations) {
       changed = false;
       changed |= this.handleUnaryMinus();
-      changed |= this.removeMultiplyDivideByOne();
       changed |= this.removeMultiplyByZero();
       changed |= this.removeAddSubtractZero();
+      changed |= this.removeConsecutiveOperands();
+      changed |= this.removeMultiplyDivideByOne();
       changed |= this.handleDivisionByZero();
       changed |= this.evaluateConstants();
       changed |= this.removeUnnecessaryParentheses();
@@ -48,9 +46,47 @@ export class ExpressionOptimizer {
     }
 
     this.transformChains();
-
     this.checkForErrors();
   }
+
+  removeConsecutiveOperands() {
+    let changed = false;
+    let i = 0;
+
+    while (i < this.tokens.length - 1) {
+      const curr = this.tokens[i];
+      const next = this.tokens[i + 1];
+
+      // Якщо два операнди підряд без оператора між ними
+      if (
+        (curr.type === "number" ||
+          curr.type === "variable" ||
+          curr.type === "constant") &&
+        (next.type === "number" ||
+          next.type === "variable" ||
+          next.type === "constant")
+      ) {
+        // Якщо перший нуль, видаляємо його
+        if (curr.type === "number" && parseFloat(curr.value) === 0) {
+          this.optimizations.push(`Видалено зайвий 0 перед ${next.value}`);
+          this.tokens.splice(i, 1);
+          changed = true;
+          continue;
+        }
+        // Якщо другий  нуль, видаляємо його
+        if (next.type === "number" && parseFloat(next.value) === 0) {
+          this.optimizations.push(`Видалено зайвий 0 після ${curr.value}`);
+          this.tokens.splice(i + 1, 1);
+          changed = true;
+          continue;
+        }
+      }
+      i++;
+    }
+
+    return changed;
+  }
+
   checkForErrors() {
     for (let token of this.tokens) {
       if (token.type === "error") {
@@ -66,7 +102,6 @@ export class ExpressionOptimizer {
       const op = this.tokens[i + 1];
       const next = this.tokens[i + 2];
 
-      // Випадок 0 - x
       if (
         curr.type === "number" &&
         parseFloat(curr.value) === 0 &&
@@ -76,7 +111,6 @@ export class ExpressionOptimizer {
           next.type === "variable" ||
           next.type === "constant")
       ) {
-        // Заміна 0 - x -> -(x)
         this.tokens.splice(
           i,
           3,
@@ -85,9 +119,9 @@ export class ExpressionOptimizer {
           next,
           { type: "rparen", value: ")" }
         );
-        this.optimizations.push(`0 - ${next.value} → -(${next.value})`);
+        this.optimizations.push(`0 - ${next.value} -> -(${next.value})`);
         changed = true;
-        i += 3; // Пропускаємо нові токени
+        i += 3;
       }
     }
     return changed;
@@ -116,6 +150,7 @@ export class ExpressionOptimizer {
     }
     return changed;
   }
+
   removeMultiplyDivideByOne() {
     let changed = false;
     let i = 0;
@@ -125,13 +160,17 @@ export class ExpressionOptimizer {
       const next = this.tokens[i + 2];
 
       if (op.type === "operator" && (op.value === "*" || op.value === "/")) {
-        if (next.type === "number" && next.value === "1") {
+        if (next.type === "number" && parseFloat(next.value) === 1) {
           this.optimizations.push(`Видалено ${op.value}1 після ${curr.value}`);
           this.tokens.splice(i + 1, 2);
           changed = true;
           continue;
         }
-        if (curr.type === "number" && curr.value === "1" && op.value === "*") {
+        if (
+          curr.type === "number" &&
+          parseFloat(curr.value) === 1 &&
+          op.value === "*"
+        ) {
           this.optimizations.push(`Видалено 1* перед ${next.value}`);
           this.tokens.splice(i, 2);
           changed = true;
@@ -146,70 +185,88 @@ export class ExpressionOptimizer {
   removeMultiplyByZero() {
     let changed = false;
     let i = 0;
+
     while (i < this.tokens.length - 2) {
       const curr = this.tokens[i];
       const op = this.tokens[i + 1];
       const next = this.tokens[i + 2];
 
-      if (op.type === "operator" && op.value === "*") {
-        const isZero = (token) =>
-          token.type === "number" && parseFloat(token.value) === 0;
+      if (op.type !== "operator" || op.value !== "*") {
+        i++;
+        continue;
+      }
 
-        if (isZero(next) || isZero(curr)) {
-          let start = i;
-          let end = i + 2;
+      const currIsZero = curr.type === "number" && parseFloat(curr.value) === 0;
+      const nextIsZero = next.type === "number" && parseFloat(next.value) === 0;
 
-          while (
-            start > 0 &&
-            this.tokens[start - 1].type === "operator" &&
-            (this.tokens[start - 1].value === "*" ||
-              this.tokens[start - 1].value === "/")
-          ) {
-            start -= 2;
+      if (!currIsZero && !nextIsZero) {
+        i++;
+        continue;
+      }
+
+      if (currIsZero) {
+        let end = i + 3;
+
+        // Якщо після 0* йде дужка, знаходимо її кінець
+        if (next.type === "lparen") {
+          let depth = 1;
+          let j = i + 3;
+          while (j < this.tokens.length && depth > 0) {
+            if (this.tokens[j].type === "lparen") depth++;
+            if (this.tokens[j].type === "rparen") depth--;
+            j++;
           }
+          end = j;
+        }
 
-          while (
-            end < this.tokens.length - 1 &&
-            this.tokens[end].type === "operator" &&
-            (this.tokens[end].value === "*" || this.tokens[end].value === "/")
-          ) {
-            end += 2;
-          }
+        const removed = this.tokens
+          .slice(i, end)
+          .map((t) => t.value)
+          .join("");
+        this.optimizations.push(`Множення на 0: ${removed} → 0`);
+        this.tokens.splice(i, end - i, { type: "number", value: "0" });
+        changed = true;
+        continue;
+      }
 
-          const removedExpr = this.tokens
-            .slice(start, end)
-            .map((t) => t.value)
-            .join("");
-          this.optimizations.push(`Множення на 0: ${removedExpr} → 0`);
-          this.tokens.splice(start, end - start, {
-            type: "number",
-            value: "0",
-          });
+      if (nextIsZero) {
+        if (
+          curr.type === "number" ||
+          curr.type === "variable" ||
+          curr.type === "constant"
+        ) {
+          const removed = curr.value + "*" + next.value;
+          this.optimizations.push(`Множення на 0: ${removed} -> 0`);
+          this.tokens.splice(i, 3, { type: "number", value: "0" });
           changed = true;
-          i = start;
           continue;
         }
       }
+
       i++;
     }
+
     return changed;
   }
-
   removeAddSubtractZero() {
     let changed = false;
     let i = 0;
+
     while (i < this.tokens.length - 2) {
       const curr = this.tokens[i];
       const op = this.tokens[i + 1];
       const next = this.tokens[i + 2];
 
       if (op.type === "operator" && (op.value === "+" || op.value === "-")) {
+        // Видаляємо +0 або -0
         if (next.type === "number" && parseFloat(next.value) === 0) {
           this.optimizations.push(`Видалено ${op.value}0 після ${curr.value}`);
           this.tokens.splice(i + 1, 2);
           changed = true;
           continue;
         }
+
+        // Видаляємо 0+
         if (
           curr.type === "number" &&
           parseFloat(curr.value) === 0 &&
@@ -223,6 +280,18 @@ export class ExpressionOptimizer {
       }
       i++;
     }
+
+    while (
+      this.tokens.length > 1 &&
+      this.tokens[0].type === "number" &&
+      parseFloat(this.tokens[0].value) === 0 &&
+      this.tokens[1].type !== "operator"
+    ) {
+      this.optimizations.push(`Видалено  0 на початку`);
+      this.tokens.splice(0, 1);
+      changed = true;
+    }
+
     return changed;
   }
 
@@ -235,7 +304,6 @@ export class ExpressionOptimizer {
       const op = this.tokens[i + 1];
       const next = this.tokens[i + 2];
 
-      // Ділення на 0 - видаляємо весь вираз
       if (
         op.type === "operator" &&
         op.value === "/" &&
@@ -256,7 +324,7 @@ export class ExpressionOptimizer {
           .slice(start, i + 3)
           .map((t) => t.value)
           .join("");
-        this.optimizations.push(`ділення на 0 "${removedExpr}"`);
+        this.optimizations.push(`Ділення на 0 "${removedExpr}"`);
 
         this.tokens.splice(start, i + 3 - start, {
           type: "error",
@@ -283,9 +351,11 @@ export class ExpressionOptimizer {
     }
     return changed;
   }
+
   evaluateConstants() {
     let changed = false;
     let i = 0;
+
     while (i < this.tokens.length - 2) {
       const curr = this.tokens[i];
       const op = this.tokens[i + 1];
@@ -365,9 +435,11 @@ export class ExpressionOptimizer {
     }
     return changed;
   }
+
   transformChains() {
     let i = 0;
     while (i < this.tokens.length) {
+      // Ланцюжки віднімання
       if (
         i > 0 &&
         this.tokens[i].type === "operator" &&
@@ -380,8 +452,7 @@ export class ExpressionOptimizer {
         while (
           j + 1 < this.tokens.length &&
           this.tokens[j].type === "operator" &&
-          this.tokens[j].value === "-" &&
-          j + 1 < this.tokens.length
+          this.tokens[j].value === "-"
         ) {
           chainLength++;
           j += 2;
@@ -413,6 +484,7 @@ export class ExpressionOptimizer {
         }
       }
 
+      // Ланцюжки ділення
       if (
         i > 0 &&
         this.tokens[i].type === "operator" &&
@@ -425,8 +497,7 @@ export class ExpressionOptimizer {
         while (
           j + 1 < this.tokens.length &&
           this.tokens[j].type === "operator" &&
-          this.tokens[j].value === "/" &&
-          j + 1 < this.tokens.length
+          this.tokens[j].value === "/"
         ) {
           chainLength++;
           j += 2;
